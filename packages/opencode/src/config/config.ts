@@ -303,18 +303,30 @@ export namespace Config {
     return result
   }
 
-  const PLUGIN_GLOB = new Bun.Glob("plugin/*.{ts,js}")
+  const PLUGIN_FILE_GLOB = new Bun.Glob("plugin/*.{ts,js}")
+  const PLUGIN_PKG_GLOB = new Bun.Glob("plugin/*/package.json")
+
   async function loadPlugin(dir: string) {
     const plugins: string[] = []
+    const scanOpts = { absolute: true, followSymlinks: true, dot: true, cwd: dir }
 
-    for await (const item of PLUGIN_GLOB.scan({
-      absolute: true,
-      followSymlinks: true,
-      dot: true,
-      cwd: dir,
-    })) {
-      plugins.push(pathToFileURL(item).href)
+    for await (const file of PLUGIN_FILE_GLOB.scan(scanOpts)) {
+      plugins.push(pathToFileURL(file).href)
     }
+
+    for await (const pkgPath of PLUGIN_PKG_GLOB.scan(scanOpts)) {
+      const pkg = await Bun.file(pkgPath)
+        .json()
+        .catch(() => null)
+      if (!pkg) continue
+      const entry = pkg.main ?? pkg.exports?.["."]
+      if (!entry) {
+        log.warn("plugin package missing main field", { path: pkgPath })
+        continue
+      }
+      plugins.push(pathToFileURL(path.resolve(path.dirname(pkgPath), entry)).href)
+    }
+
     return plugins
   }
 
